@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bond pricing engine</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Bond pricing engine</h1>
+  <p>Fixed-rate bond valuation with exact Decimal arithmetic. Every figure below is computed by the Python backend.</p>
+</header>
+
+<main class="layout">
+  <form id="bond-form" class="panel inputs" novalidate>
+    <h2>Bond terms</h2>
+    <div class="grid">
+      <label>Face value <input id="face_value" inputmode="decimal" value="1000"></label>
+      <label>Denomination currency
+        <select id="currency" title="Currency of the face value, coupons and yield. Choosing another does not convert anything."><option>USD</option><option>EUR</option><option>GBP</option><option>INR</option><option>JPY</option><option>CHF</option><option>AUD</option><option>CAD</option><option>SGD</option></select>
+      </label>
+      <label>Annual coupon rate (%) <input id="coupon_rate" inputmode="decimal" value="5"></label>
+      <label>Market yield (%) <input id="market_yield" inputmode="decimal" value="6"></label>
+      <label>Coupon frequency
+        <select id="coupon_frequency">
+          <option value="1">Annual</option><option value="2" selected>Semiannual</option>
+          <option value="4">Quarterly</option><option value="12">Monthly</option>
+        </select>
+      </label>
+      <label>Day-count convention
+        <select id="day_count">
+          <option>ACT/365F</option><option>ACT/360</option><option>30/360 US</option><option>30E/360</option>
+          <option selected>ACT/ACT ISDA</option><option>ACT/ACT ICMA</option>
+        </select>
+      </label>
+      <label>Month-end coupon rule
+        <select id="end_of_month" title="Only matters when issue and maturity are both month-ends (e.g. 30 Apr): automatic treats every coupon as month-end.">
+          <option value="">Automatic</option><option value="true">Force month-end</option><option value="false">Keep maturity day</option>
+        </select>
+      </label>
+      <label>Issue date <input id="issue_date" type="date" value="2023-03-15"></label>
+      <label>Settlement date <input id="settlement_date" type="date" value="2026-12-06"></label>
+      <label class="wide">Maturity date <input id="maturity_date" type="date" value="2033-03-15"></label>
+    </div>
+
+    <h2>Reporting currency (optional)</h2>
+    <p class="hint">Denomination is the bond's own currency and never changes the price. To view results in another currency, supply the exchange rate yourself: target units per 1 unit of denomination currency. No live rates are used.</p>
+    <div class="grid">
+      <label>Report in
+        <select id="fx_target"><option value="">Same as denomination</option><option>USD</option><option>EUR</option><option>GBP</option><option>INR</option><option>JPY</option><option>CHF</option><option>AUD</option><option>CAD</option><option>SGD</option></select>
+      </label>
+      <label>Exchange rate <input id="fx_rate" inputmode="decimal" placeholder="e.g. 83.25"></label>
+      <label>Rate source <input id="fx_source" placeholder="e.g. RBI reference rate"></label>
+      <label>Rate date <input id="fx_date" type="date"></label>
+    </div>
+
+    <h2>Demand scenario</h2>
+    <p class="hint">Independent of valuation. Reference price defaults to the clean price.</p>
+    <div class="grid">
+      <label>Reference demand (Q0) <input id="q0" inputmode="decimal" value="1000"></label>
+      <label>Elasticity (ε, absolute) <input id="epsilon" inputmode="decimal" value="1.5"></label>
+      <label class="wide">Reference price (P0), blank = clean price <input id="p0" inputmode="decimal" placeholder="clean price"></label>
+    </div>
+
+    <button type="submit" id="go">Price bond</button>
+    <div id="errors" class="errors" role="alert" hidden></div>
+  </form>
+
+  <section class="results" aria-live="polite">
+    <div id="empty" class="panel empty">Enter the bond terms and choose Price bond. Coupon dates are generated backwards from maturity, so the issue date must fall on a regular coupon date.</div>
+
+    <div id="output" hidden>
+      <div class="panel headline">
+        <div class="clean">
+          <span class="label">Clean price</span>
+          <span id="clean" class="big"></span>
+          <span id="ccy" class="unit"></span>
+          <span id="fx-out" class="unit" hidden></span>
+        </div>
+        <dl class="facts">
+          <div><dt>Dirty price</dt><dd id="dirty"></dd></div>
+          <div><dt>Accrued interest</dt><dd id="accrued"></dd></div>
+          <div><dt>Previous coupon</dt><dd id="prev"></dd></div>
+          <div><dt>Next coupon</dt><dd id="next"></dd></div>
+        </dl>
+      </div>
+
+      <div class="panel">
+        <h2>Risk measures</h2>
+        <dl class="facts row">
+          <div><dt>Macaulay duration</dt><dd id="mac"></dd></div>
+          <div><dt>Modified duration</dt><dd id="mod"></dd></div>
+          <div><dt>Convexity</dt><dd id="cvx"></dd></div>
+          <div><dt>DV01</dt><dd id="dv01"></dd></div>
+        </dl>
+      </div>
+
+      <div class="panel">
+        <h2>Yield sensitivity</h2>
+        <div class="chart"><canvas id="sens-chart"></canvas><p id="sens-chart-fallback" class="hint" hidden>Chart unavailable: Chart.js could not be loaded. All figures remain valid.</p></div>
+        <p id="sens-skipped" class="hint" hidden></p>
+        <p class="hint">Clean price at shifted yields. The dashed line is the duration and convexity approximation.</p>
+      </div>
+
+      <div class="panel">
+        <h2>Demand elasticity</h2>
+        <p id="elast-class" class="hint"></p>
+        <div class="chart"><canvas id="demand-chart"></canvas><p id="demand-chart-fallback" class="hint" hidden>Chart unavailable: Chart.js could not be loaded. The demand figures are in the API response.</p></div>
+        <p id="elast-note" class="hint"></p>
+      </div>
+
+      <div class="panel">
+        <h2>Cash flows</h2>
+        <div class="table-wrap">
+          <table id="cf-table">
+            <thead><tr><th>Payment date</th><th>Coupon</th><th>Principal</th><th>Total</th><th>Time (yrs)</th><th>Discount factor</th><th>Present value</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="format.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
